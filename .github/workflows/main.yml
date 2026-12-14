@@ -1,61 +1,50 @@
-Skip to content
-amirtahaus
-DateWatch
-Repository navigation
-Code
-Issues
-Pull requests
-Build & Release APK
-Update main.yml #3
-Annotations
-1 error and 2 warnings
-build
-failed 16 minutes ago in 38s
-3s
-0s
-1s
-10s
-7s
-0s
-3s
-Run gradle assembleRelease --no-daemon
+name: Build APK
 
-Welcome to Gradle 8.7!
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
 
-Here are the highlights of this release:
- - Compiling and testing with Java 22
- - Cacheable Groovy script compilation
- - New methods in lazy collection properties
+permissions:
+  contents: write
 
-For more details see https://docs.gradle.org/8.7/release-notes.html
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
-To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.7/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
-Daemon will be stopped at the end of the build 
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
 
-FAILURE: Build failed with an exception.
+      - uses: android-actions/setup-android@v3
 
-* What went wrong:
-Directory '/home/runner/work/DateWatch/DateWatch' does not contain a Gradle build.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
 
-A Gradle build should contain a 'settings.gradle' or 'settings.gradle.kts' file in its root directory. It may also contain a 'build.gradle' or 'build.gradle.kts' file.
+      - name: Persian font
+        run: |
+          mkdir -p app/src/main/res/font
+          B=https://github.com/rastikerdar/vazirmatn/raw/master/fonts/ttf
+          curl -fL -o app/src/main/res/font/vazirmatn_regular.ttf "$B/Vazirmatn-Regular.ttf" || true
+          curl -fL -o app/src/main/res/font/vazirmatn_bold.ttf "$B/Vazirmatn-Bold.ttf" || true
+          find app/src/main/res/font -type f -size -10k -delete
 
-To create a new Gradle build in this directory run 'gradle init'
+      - name: Build APK
+        run: gradle assembleDebug --no-daemon
 
-For more information about the 'init' task, please refer to https://docs.gradle.org/8.7/userguide/build_init_plugin.html in the Gradle documentation.
+      - name: Collect APK
+        run: |
+          APK=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
+          test -n "$APK"
+          cp "$APK" DataWatch.apk
 
-For more details on creating a Gradle build, please refer to https://docs.gradle.org/8.7/userguide/tutorial_using_tasks.html in the Gradle documentation.
-
-* Try:
-> Run gradle init to create a new Gradle build in this directory.
-> Run with --stacktrace option to get the stack trace.
-> Run with --info or --debug option to get more log output.
-> Get more help at https://help.gradle.org.
-
-BUILD FAILED in 1s
-Error: Process completed with exit code 1.
-0s
-0s
-11s
-0s
-0s
-0s
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: DataWatch v1.0.${{ github.run_number }}
+          files: DataWatch.apk
+          make_latest: true
