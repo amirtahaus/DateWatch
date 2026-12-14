@@ -14,6 +14,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Find project root
+        id: root
+        run: |
+          F=$(find . -type f \( -name "settings.gradle" -o -name "settings.gradle.kts" \) | head -n 1)
+          if [ -z "$F" ]; then
+            echo "settings.gradle(.kts) not found in repo. Upload the project files."
+            ls -R | head -n 50
+            exit 1
+          fi
+          D=$(dirname "$F")
+          echo "Project root: $D"
+          echo "dir=$D" >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -27,6 +40,7 @@ jobs:
           gradle-version: "8.7"
 
       - name: Persian font
+        working-directory: ${{ steps.root.outputs.dir }}
         run: |
           mkdir -p app/src/main/res/font
           B=https://github.com/rastikerdar/vazirmatn/raw/master/fonts/ttf
@@ -35,13 +49,15 @@ jobs:
           find app/src/main/res/font -type f -size -10k -delete
 
       - name: Build APK
+        working-directory: ${{ steps.root.outputs.dir }}
         run: gradle assembleDebug --no-daemon
 
       - name: Collect APK
+        working-directory: ${{ steps.root.outputs.dir }}
         run: |
           APK=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
           test -n "$APK"
-          cp "$APK" DataWatch.apk
+          cp "$APK" "$GITHUB_WORKSPACE/DataWatch.apk"
 
       - uses: softprops/action-gh-release@v2
         with:
