@@ -8,29 +8,45 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unzip project if needed
-        run: |
-          if ! find . -type f \( -name "settings.gradle" -o -name "settings.gradle.kts" \) | grep -q .; then
-            Z=$(find . -maxdepth 1 -iname "*.zip" | head -n 1)
-            test -n "$Z" || { echo "No project files and no zip found"; exit 1; }
-            mkdir -p project
-            unzip -q -o "$Z" -d project
-          fi
-
-      - name: Find project root
+      - name: Pick newest project (highest versionCode)
         id: root
         run: |
-          F=$(find . -type f \( -name "settings.gradle" -o -name "settings.gradle.kts" \) | head -n 1)
-          test -n "$F" || { echo "settings.gradle(.kts) not found"; ls -R | head -n 50; exit 1; }
-          D=$(dirname "$F")
-          echo "Project root: $D"
+          vc() { grep -oE 'versionCode[ =]+[0-9]+' | grep -oE '[0-9]+' | head -n1; }
+          BEST=-1; SRC=""
+          for f in $(find . -type f \( -name settings.gradle -o -name settings.gradle.kts \) -not -path "./.git/*"); do
+            d=$(dirname "$f")
+            v=$(cat "$d"/app/build.gradle* 2>/dev/null | vc || true); v=${v:-0}
+            echo "folder $d -> versionCode $v"
+            if [ "$v" -gt "$BEST" ]; then BEST=$v; SRC="dir:$d"; fi
+          done
+          for z in $(find . -maxdepth 2 -type f -iname "*.zip" -not -path "./.git/*"); do
+            v=$(unzip -p "$z" '*app/build.gradle.kts' '*app/build.gradle' 2>/dev/null | vc || true); v=${v:-0}
+            echo "zip $z -> versionCode $v"
+            if [ "$v" -gt "$BEST" ]; then BEST=$v; SRC="zip:$z"; fi
+          done
+          if [ -z "$SRC" ]; then echo "No project found (no settings.gradle and no zip)"; exit 1; fi
+          case "$SRC" in
+            zip:*)
+              rm -rf _proj && mkdir _proj && unzip -q -o "${SRC#zip:}" -d _proj
+              F=$(find _proj -type f \( -name settings.gradle -o -name settings.gradle.kts \) | head -n1)
+              D=$(dirname "$F") ;;
+            dir:*) D="${SRC#dir:}" ;;
+          esac
+          VER=$(cat "$D"/app/build.gradle* | grep -oE 'versionName *= *"[^"]+"' | head -n1 | cut -d'"' -f2)
+          echo "USING $SRC (versionCode $BEST, versionName $VER) root=$D"
           echo "dir=$D" >> "$GITHUB_OUTPUT"
+          echo "ver=${VER:-0}" >> "$GITHUB_OUTPUT"
+          echo "Build source: $SRC - version ${VER:-?}" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/setup-java@v4
         with:
@@ -59,14 +75,16 @@ jobs:
 
       - name: Collect APK
         working-directory: ${{ steps.root.outputs.dir }}
+        env:
+          VER: ${{ steps.root.outputs.ver }}
         run: |
           APK=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
           test -n "$APK"
-          cp "$APK" "$GITHUB_WORKSPACE/DataWatch.apk"
+          cp "$APK" "$GITHUB_WORKSPACE/DataWatch-v$VER.apk"
 
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: DataWatch v1.0.${{ github.run_number }}
-          files: DataWatch.apk
+          tag_name: v${{ steps.root.outputs.ver }}-build${{ github.run_number }}
+          name: DataWatch ${{ steps.root.outputs.ver }} (build ${{ github.run_number }})
+          files: DataWatch-v${{ steps.root.outputs.ver }}.apk
           make_latest: true
